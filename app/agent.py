@@ -296,3 +296,49 @@ async def run_agent(prompt: str, url: str) -> Dict[str, Any]:
     """Create a ScraperAgent and run it. Returns the standard result dict."""
     agent = ScraperAgent(prompt=prompt, url=url)
     return await agent.run()
+
+
+async def get_company_description(company: str, url: str) -> Dict[str, Any]:
+    """
+    Fast path for company descriptions: one browser fetch + one LLM call.
+    No agent loop, no tool calling overhead.
+    """
+    settings = get_settings()
+    client = AsyncOpenAI(api_key=settings.openai_api_key)
+
+    # Step 1: fetch page content
+    try:
+        browser = await BrowserManager.get_instance()
+        clean_text, _ = await browser.get_page_content(url)
+    except Exception as exc:
+        logger.warning("Browser fetch failed for %s: %s", url, exc)
+        clean_text = ""
+
+    # Step 2: single LLM call to extract description
+    if clean_text:
+        user_msg = (
+            f"Company: {company}\nWebsite: {url}\n\n"
+            f"Page content:\n{clean_text}\n\n"
+            "Based on the page content above, write a brief 1-2 sentence description "
+            "of what this company does. Be concise and factual."
+        )
+    else:
+        user_msg = (
+            f"Company: {company}\nWebsite: {url}\n\n"
+            "The website could not be loaded. Based on the company name and URL only, "
+            "write a brief 1-2 sentence description of what this company likely does."
+        )
+
+    response = await client.chat.completions.create(
+        model=MODEL,
+        messages=[
+            {"role": "system", "content": "You are a concise business analyst. Respond in English only."},
+            {"role": "user", "content": user_msg},
+        ],
+        max_tokens=150,
+        temperature=0,
+    )
+    tokens = response.usage.total_tokens if response.usage else 0
+    result = response.choices[0].message.content or ""
+
+    return {"result": result, "tokens_used": tokens, "steps": []}

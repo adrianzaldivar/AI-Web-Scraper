@@ -13,7 +13,7 @@ from typing import AsyncGenerator
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.agent import run_agent
+from app.agent import get_company_description, run_agent
 from app.browser import BrowserManager
 from app.config import get_settings
 from app.models import BatchRunRequest, BatchRunResult, CompanyRunRequest, RunRequest, RunResult
@@ -115,14 +115,8 @@ async def run_company(req: CompanyRunRequest) -> RunResult:
     if not settings.openai_api_key:
         raise HTTPException(status_code=500, detail="OPENAI_API_KEY is not configured.")
 
-    prompt = (
-        f"Research on the web what this company does and give me a brief description "
-        f"of their activity in english. This is the company: {req.company}, "
-        f"this is their website: {req.website}"
-    )
-
     try:
-        agent_result = await run_agent(prompt=prompt, url=req.website)
+        agent_result = await get_company_description(company=req.company, url=req.website)
         return RunResult(
             url=req.website,
             result=agent_result["result"],
