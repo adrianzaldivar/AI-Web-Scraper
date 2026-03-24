@@ -5,6 +5,7 @@ using OpenAI gpt-4o-mini with function (tool) calling.
 import json
 import logging
 from typing import Any, Dict, List, Optional
+from urllib.parse import quote_plus
 
 from openai import AsyncOpenAI
 from openai.types.chat import ChatCompletionMessageParam
@@ -301,31 +302,48 @@ async def run_agent(prompt: str, url: str) -> Dict[str, Any]:
 async def get_company_description(company: str, url: str) -> Dict[str, Any]:
     """
     Fast path for company descriptions: one browser fetch + one LLM call.
-    No agent loop, no tool calling overhead.
+    If the website fails or returns too little content, falls back to a
+    DuckDuckGo web search so we always have real data to work with.
     """
     settings = get_settings()
     client = AsyncOpenAI(api_key=settings.openai_api_key)
+    tokens = 0
+    source = "website"
 
-    # Step 1: fetch page content
+    browser = await BrowserManager.get_instance()
+
+    # Step 1: try the company website
+    clean_text = ""
     try:
-        browser = await BrowserManager.get_instance()
         clean_text, _ = await browser.get_page_content(url)
     except Exception as exc:
         logger.warning("Browser fetch failed for %s: %s", url, exc)
-        clean_text = ""
 
-    # Step 2: single LLM call to extract description
+    # Step 2: if website gave us too little, search the web instead
+    if len(clean_text.strip()) < 200:
+        source = "web search"
+        query = quote_plus(f"{company} company what do they do")
+        search_url = f"https://duckduckgo.com/?q={query}&ia=web"
+        try:
+            clean_text, _ = await browser.get_page_content(search_url)
+            logger.info("Used DuckDuckGo fallback for %s", company)
+        except Exception as exc:
+            logger.warning("DuckDuckGo search failed for %s: %s", company, exc)
+            clean_text = ""
+
+    # Step 3: single LLM call
     if clean_text:
         user_msg = (
             f"Company: {company}\nWebsite: {url}\n\n"
-            f"Page content:\n{clean_text}\n\n"
-            "Based on the page content above, write a brief 1-2 sentence description "
+            f"Content source: {source}\n"
+            f"Content:\n{clean_text}\n\n"
+            "Based on the content above, write a brief 1-2 sentence description "
             "of what this company does. Be concise and factual."
         )
     else:
         user_msg = (
             f"Company: {company}\nWebsite: {url}\n\n"
-            "The website could not be loaded. Based on the company name and URL only, "
+            "No web content could be retrieved. Based on the company name and URL only, "
             "write a brief 1-2 sentence description of what this company likely does."
         )
 
