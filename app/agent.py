@@ -24,6 +24,8 @@ MAX_ITERATIONS = 5
 SYSTEM_PROMPT = (
     "You are a web research agent. Your job is to visit URLs and extract specific "
     "information as requested. Be concise and return only the requested data. "
+    "You MUST start by calling navigate_to_url to visit the website. "
+    "NEVER answer from memory or say you cannot browse — always use the tools to navigate first. "
     "When you have gathered enough information, respond with the final answer directly "
     "without calling any more tools."
 )
@@ -128,11 +130,19 @@ class ScraperAgent:
         for iteration in range(MAX_ITERATIONS):
             logger.debug("Agent iteration %d/%d", iteration + 1, MAX_ITERATIONS)
 
+            # Force navigate_to_url on the first iteration to prevent the model
+            # from answering from memory instead of actually browsing the site.
+            tool_choice: Any = (
+                {"type": "function", "function": {"name": "navigate_to_url"}}
+                if iteration == 0
+                else "auto"
+            )
+
             response = await self.client.chat.completions.create(
                 model=MODEL,
                 messages=messages,
                 tools=TOOLS,
-                tool_choice="auto",
+                tool_choice=tool_choice,
             )
 
             usage = response.usage
