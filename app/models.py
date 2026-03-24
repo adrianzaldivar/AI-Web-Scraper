@@ -7,6 +7,11 @@ class RunRequest(BaseModel):
     url: str     # e.g. "https://company.com/about"
 
 
+class CompanyRunRequest(BaseModel):
+    company: str   # e.g. "OpenAI"
+    website: str   # e.g. "https://openai.com"
+
+
 class BatchRunRequest(BaseModel):
     prompt: str          # same prompt for all rows
     urls: List[str]      # list of URLs, one per row

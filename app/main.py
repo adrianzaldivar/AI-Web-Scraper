@@ -16,7 +16,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.agent import run_agent
 from app.browser import BrowserManager
 from app.config import get_settings
-from app.models import BatchRunRequest, BatchRunResult, RunRequest, RunResult
+from app.models import BatchRunRequest, BatchRunResult, CompanyRunRequest, RunRequest, RunResult
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logger = logging.getLogger(__name__)
@@ -96,6 +96,44 @@ async def run_single(request: RunRequest) -> RunResult:
         logger.exception("Agent failed for URL %s", request.url)
         return RunResult(
             url=request.url,
+            result=None,
+            success=False,
+            error=str(exc),
+            tokens_used=0,
+        )
+
+
+@app.post("/run/company", response_model=RunResult, tags=["scrape"])
+async def run_company(req: CompanyRunRequest) -> RunResult:
+    """
+    Lovable-friendly endpoint: send company + website, get back a description.
+
+    - **company**: Company name.
+    - **website**: Company website URL.
+    """
+    settings = get_settings()
+    if not settings.openai_api_key:
+        raise HTTPException(status_code=500, detail="OPENAI_API_KEY is not configured.")
+
+    prompt = (
+        f"Research on the web what this company does and give me a brief description "
+        f"of their activity in english. This is the company: {req.company}, "
+        f"this is their website: {req.website}"
+    )
+
+    try:
+        agent_result = await run_agent(prompt=prompt, url=req.website)
+        return RunResult(
+            url=req.website,
+            result=agent_result["result"],
+            success=True,
+            error=None,
+            tokens_used=agent_result["tokens_used"],
+        )
+    except Exception as exc:
+        logger.exception("Company agent failed for %s", req.website)
+        return RunResult(
+            url=req.website,
             result=None,
             success=False,
             error=str(exc),
